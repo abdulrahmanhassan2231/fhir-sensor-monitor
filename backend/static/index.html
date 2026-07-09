@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FHIRMON · Bedside Telemetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  :root{
+    --bg-deep:#04070A;
+    --panel:#0B1315;
+    --hairline:#1B2628;
+    --hr:#38FF9C;
+    --hr-dim:#1C6B45;
+    --spo2:#2FD3F2;
+    --spo2-dim:#175E6C;
+    --text-dim:#5C7377;
+    --text-mid:#8FA7AB;
+    --text-bright:#E7F3F2;
+    --amber:#FFB020;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; height:100%;
+    background:var(--bg-deep);
+    font-family:'Inter',sans-serif;
+    color:var(--text-mid);
+    -webkit-font-smoothing:antialiased;
+  }
+  .bezel{
+    max-width:920px;
+    margin:32px auto;
+    background:var(--panel);
+    border:1px solid var(--hairline);
+    border-radius:6px;
+    box-shadow:0 40px 80px -30px rgba(0,0,0,0.7), inset 0 0 0 1px rgba(255,255,255,0.02);
+    position:relative;
+    overflow:hidden;
+  }
+  .bezel::before{
+    content:"";
+    position:absolute; inset:0;
+    background:repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.012) 0px,
+      rgba(255,255,255,0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    pointer-events:none;
+  }
+
+  .topbar{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:18px 24px;
+    border-bottom:1px solid var(--hairline);
+  }
+  .brand{
+    font-family:'JetBrains Mono',monospace;
+    font-size:15px; font-weight:700; letter-spacing:0.06em;
+    color:var(--text-bright);
+  }
+  .brand-accent{ color:var(--hr); }
+  .model{
+    display:block;
+    font-size:10px; letter-spacing:0.12em; text-transform:uppercase;
+    color:var(--text-dim); margin-top:2px;
+  }
+  .status-cluster{
+    display:flex; align-items:center; gap:8px;
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px; letter-spacing:0.1em; text-transform:uppercase;
+  }
+  .status-dot{
+    width:8px; height:8px; border-radius:50%;
+    background:var(--text-dim);
+    box-shadow:none;
+  }
+  .status-dot.live{
+    background:var(--hr);
+    box-shadow:0 0 8px 1px var(--hr);
+    animation:breathe 2.4s ease-in-out infinite;
+  }
+  .status-dot.down{
+    background:#FF5C5C;
+    box-shadow:0 0 8px 1px #FF5C5C;
+  }
+  @keyframes breathe{
+    0%,100%{opacity:1;}
+    50%{opacity:0.35;}
+  }
+  #status.live{ color:var(--hr); }
+  #status.down{ color:#FF5C5C; }
+
+  .channel{
+    display:flex;
+    border-bottom:1px solid var(--hairline);
+    padding:20px 24px;
+    gap:24px;
+    align-items:stretch;
+  }
+  .readout{
+    width:170px; flex:0 0 auto;
+    padding-right:20px;
+    border-right:1px solid var(--hairline);
+    display:flex; flex-direction:column; justify-content:center;
+  }
+  .readout-label{
+    font-size:12px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--text-dim);
+  }
+  .readout-label .unit{ color:var(--text-dim); font-size:10px; margin-left:4px;}
+  .readout-value{
+    font-family:'JetBrains Mono',monospace;
+    font-size:44px; font-weight:700;
+    line-height:1.1; margin:4px 0 6px 0;
+    letter-spacing:-0.01em;
+  }
+  .channel-hr .readout-value{ color:var(--hr); text-shadow:0 0 18px rgba(56,255,156,0.35); }
+  .channel-spo2 .readout-value{ color:var(--spo2); text-shadow:0 0 18px rgba(47,211,242,0.35); }
+  .readout-value.alert{
+    color:#FF5C5C !important;
+    text-shadow:0 0 18px rgba(255,92,92,0.5) !important;
+    animation:alert-flash 1s ease-in-out infinite;
+  }
+  @keyframes alert-flash{ 0%,100%{opacity:1;} 50%{opacity:0.55;} }
+  .readout-sub{
+    font-family:'JetBrains Mono',monospace;
+    font-size:9px; color:var(--text-dim); letter-spacing:0.04em;
+  }
+  .trace{ flex:1 1 auto; min-width:0; }
+  .trace svg{ display:block; width:100%; height:120px; overflow:visible; }
+
+  .line-hr{ fill:none; stroke:var(--hr); stroke-width:1.75; filter:drop-shadow(0 0 4px rgba(56,255,156,0.5)); }
+  .line-spo2{ fill:none; stroke:var(--spo2); stroke-width:1.75; filter:drop-shadow(0 0 4px rgba(47,211,242,0.5)); }
+  .axis path, .axis line{ stroke:var(--hairline); }
+  .axis text{ fill:var(--text-dim); font-family:'JetBrains Mono',monospace; font-size:9px; }
+  .grid line{ stroke:var(--hairline); stroke-opacity:0.5; shape-rendering:crispEdges; }
+  .grid path{ display:none; }
+
+  .input-panel{
+    padding:18px 24px;
+    border-bottom:1px solid var(--hairline);
+  }
+  .input-panel h2{
+    font-size:11px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--text-dim); margin:0 0 12px 0; font-weight:600;
+  }
+  .input-row{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .input-row select, .input-row input[type="number"]{
+    background:var(--bg-deep); border:1px solid var(--hairline);
+    color:var(--text-bright); font-family:'JetBrains Mono',monospace;
+    font-size:12px; padding:7px 10px; border-radius:4px;
+  }
+  .input-row input[type="number"]{ width:90px; }
+  .btn{
+    background:transparent; border:1px solid var(--hairline);
+    color:var(--text-bright); font-family:'Inter',sans-serif;
+    font-size:12px; font-weight:500; padding:7px 14px; border-radius:4px;
+    cursor:pointer; transition:border-color 0.15s, color 0.15s;
+  }
+  .btn:hover{ border-color:var(--hr); color:var(--hr); }
+  .csv-label{
+    font-size:11px; color:var(--text-dim);
+    border:1px dashed var(--hairline); border-radius:4px;
+    padding:7px 14px; cursor:pointer;
+  }
+  .csv-label:hover{ border-color:var(--spo2); color:var(--spo2); }
+  .input-hint{
+    font-size:10px; color:var(--text-dim); margin-top:8px;
+    font-family:'JetBrains Mono',monospace;
+  }
+
+  .history-table{
+    width:100%; border-collapse:collapse;
+    font-family:'JetBrains Mono',monospace; font-size:11px;
+  }
+  .history-table th{
+    text-align:left; color:var(--text-dim); font-weight:500;
+    letter-spacing:0.08em; text-transform:uppercase; font-size:9px;
+    padding:4px 8px; border-bottom:1px solid var(--hairline);
+  }
+  .history-table td{
+    padding:4px 8px; border-bottom:1px solid rgba(255,255,255,0.03);
+    color:var(--text-mid);
+  }
+  .history-table td.type-pulse{ color:var(--hr); }
+  .history-table td.type-spo2{ color:var(--spo2); }
+
+  .tabs{ display:flex; gap:6px; padding:12px 24px 0 24px; flex-wrap:wrap; }
+  .tab{
+    background:transparent; border:1px solid var(--hairline);
+    border-bottom:none; border-radius:5px 5px 0 0;
+    color:var(--text-dim); font-family:'JetBrains Mono',monospace;
+    font-size:11px; letter-spacing:0.05em; padding:7px 14px; cursor:pointer;
+  }
+  .tab:hover{ color:var(--text-bright); }
+  .tab.active{ color:var(--hr); border-color:var(--hr); }
+  #uploadStatus{ font-size:10px; font-family:'JetBrains Mono',monospace; color:var(--text-mid); margin-top:6px; display:block; }
+
+  .footbar{
+    display:flex; justify-content:space-between;
+    padding:12px 24px;
+    font-family:'JetBrains Mono',monospace;
+    font-size:10px; letter-spacing:0.05em; color:var(--text-dim);
+  }
+
+  .tooltip{
+    position:absolute; opacity:0; pointer-events:none;
+    background:#08100F; border:1px solid var(--hairline);
+    color:var(--text-bright);
+    padding:6px 10px; border-radius:4px;
+    font-family:'JetBrains Mono',monospace; font-size:11px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.5);
+  }
+
+  @media (max-width:640px){
+    .channel{ flex-direction:column; }
+    .readout{ width:auto; border-right:none; border-bottom:1px solid var(--hairline); padding:0 0 14px 0; }
+  }
+</style>
+</head>
+<body>
+  <div class="bezel">
+    <div class="topbar">
+      <div>
+        <span class="brand">FHIR<span class="brand-accent">MON</span></span>
+        <span class="model">Bedside Telemetry · Simulated Feed</span>
+      </div>
+      <div class="status-cluster">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="status">CONNECTING</span>
+      </div>
+    </div>
+
+    <div class="tabs" id="patientTabs"></div>
+
+    <div class="channel channel-hr">
+      <div class="readout">
+        <div class="readout-label">HR <span class="unit">bpm</span></div>
+        <div class="readout-value" id="hrValue">&#8212;&#8212;</div>
+        <div class="readout-sub">SMA-3 &middot; LOINC 8867-4</div>
+      </div>
+      <div class="trace" id="hrTrace"><svg viewBox="0 0 640 120" preserveAspectRatio="none"></svg></div>
+    </div>
+
+    <div class="channel channel-spo2">
+      <div class="readout">
+        <div class="readout-label">SpO<sub>2</sub> <span class="unit">%</span></div>
+        <div class="readout-value" id="spo2Value">&#8212;&#8212;</div>
+        <div class="readout-sub">SMA-3 &middot; LOINC 2708-6</div>
+      </div>
+      <div class="trace" id="spo2Trace"><svg viewBox="0 0 640 120" preserveAspectRatio="none"></svg></div>
+    </div>
+
+    <div class="input-panel">
+      <h2>Submit a reading</h2>
+      <form id="manualForm" class="input-row">
+        <select id="manualKind">
+          <option value="pulse">Pulse (bpm)</option>
+          <option value="spo2">SpO2 (%)</option>
+        </select>
+        <input type="number" id="manualValue" step="0.1" placeholder="Value" required>
+        <button type="submit" class="btn">Send</button>
+        <label class="csv-label">
+          Upload CSV
+          <input type="file" id="csvInput" accept=".csv,text/csv" style="display:none;">
+        </label>
+      </form>
+      <div class="input-hint">Manual readings go to the selected tab (on the live SIM tab they go to a MANUAL tab, so the simulator cannot wash them out). CSV: simple lines like <code>pulse,84</code>, or any table with a header — heart-rate columns (pulse/hr/bpm/thalach) are detected automatically. Each file becomes its own patient tab.</div>
+      <span id="uploadStatus"></span>
+    </div>
+
+    <div class="input-panel">
+      <h2>Recent history <span style="color:var(--text-dim); font-weight:400;">(read from sensor_data.db)</span></h2>
+      <table id="historyTable" class="history-table">
+        <thead><tr><th>#</th><th>Patient</th><th>Type</th><th>Value</th><th>Time (UTC)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="footbar">
+      <span id="wsUrl">ws://…</span>
+      <span id="clock">--:--:--</span>
+    </div>
+  </div>
+  <div id="tooltip" class="tooltip"></div>
+  <script src="app.js"></script>
+</body>
+</html>
